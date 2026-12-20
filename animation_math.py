@@ -1,55 +1,69 @@
 """Small calculations shared by animations. Progress normally ranges from 0 to 1."""
 
+from typing import TypeVar
+
+T = TypeVar("T", int, float)
+
+def clamp(value: T, minimum: T, maximum: T) -> T:
+    return max(minimum, min(maximum, value))
+
+def lerp(start: float, end: float, progress: float) -> float:
+    """Linearly interpolate between two values."""
+    return start + (end - start) * progress
+
 def ease_in_out(progress: float) -> float:
     """Map progress from 0..1 to smoothly eased progress from 0..1."""
     progress = max(0.0, min(1.0, progress))
+    # 3x^2 - 2x^3
     return progress * progress * (3.0 - 2.0 * progress)
 
 
-def ease_in_bounce(progress: float, bounce_count: int, first_phase_factor: float, first_phase_fraction: float) -> float:
+def ease_in_bounce(progress: float, bounce_count: int, initial_target: float, initial_duration_fraction: float) -> float:
     """Ease from 0 to 1 * factor during the first phase, then bounce around 1."""
-    progress = max(0.0, min(1.0, progress))
-    first_phase_fraction = max(0.0, min(1.0, first_phase_fraction))
+    progress = clamp(progress, 0.0, 1.0)
+    initial_duration_fraction = clamp(initial_duration_fraction, 0.0, 1.0)
     bounce_count = max(1, int(bounce_count))
 
-    if progress <= first_phase_fraction:
-        if first_phase_fraction == 0.0:
-            return first_phase_factor
-        return ease_in_out(progress / first_phase_fraction) * first_phase_factor
+    # If the progress is in the initial phase, ease from 0 to the initial target.
+    if progress <= initial_duration_fraction:
+        if initial_duration_fraction == 0.0:
+            return initial_target
+        return ease_in_out(progress / initial_duration_fraction) * initial_target
 
-    if first_phase_fraction == 1.0:
-        return ease_in_out(progress) * first_phase_factor
+    # divide the remaining progress into equal segments for each bounce
+    bounce_duration = (1.0 - initial_duration_fraction) / bounce_count
 
-    if bounce_count == 1:
-        return first_phase_factor + ease_in_out((progress - first_phase_fraction) / (1.0 - first_phase_fraction)) * (1.0 - first_phase_factor)
-
-    bounce_width = (1.0 - first_phase_fraction) / bounce_count
-    bounce_index = min(int((progress - first_phase_fraction) / bounce_width), bounce_count - 1)
-    bounce_start_t = first_phase_fraction + bounce_index * bounce_width
-    local_progress = max(0.0, min(1.0, (progress - bounce_start_t) / bounce_width))
-    initial_amplitude = abs(first_phase_factor - 1.0)
-    start_bounce_number = bounce_index + 1
-    start_amplitude = initial_amplitude * ((bounce_count - bounce_index) / bounce_count)
-    start_value = (
-        1.0 + start_amplitude
-        if start_bounce_number % 2 == 1
-        else 1.0 - start_amplitude
+    # which bounce are we in? (0-indexed)
+    bounce_index = min(
+        int((progress - initial_duration_fraction) / bounce_duration),
+        bounce_count - 1
     )
 
-    if bounce_index == bounce_count - 1:
-        end_value = 1.0
-    else:
-        end_bounce_number = start_bounce_number + 1
-        end_amplitude = initial_amplitude * ((bounce_count - bounce_index - 1) / bounce_count)
-        end_value = (
-            1.0 + end_amplitude
-            if end_bounce_number % 2 == 1
-            else 1.0 - end_amplitude
+    # calculate the start time of this bounce in the overall progress range
+    bounce_start_time = initial_duration_fraction + bounce_index * bounce_duration
+
+    # calculate the local progress within this bounce (0 to 1)
+    local_progress = clamp(
+        (progress - bounce_start_time) / bounce_duration, 0.0, 1.0
+    )
+
+    def bounce_value(index: int) -> float:
+        """Calculate the end amplitude of the given bounce index"""
+
+        # Reduce amplitude linearly with each bounce
+        amplitude = (initial_target - 1.0) * (
+            (bounce_count - index) / bounce_count
         )
 
+        # Alternate between overshooting and undershooting
+        if index % 2 == 0:
+            return 1.0 + amplitude
+
+        return 1.0 - amplitude
+
+    start_value = bounce_value(bounce_index)
+    end_value = bounce_value(bounce_index + 1)
+
+    # Calculate eased progress for the current bounce
     eased_progress = ease_in_out(local_progress)
     return start_value + eased_progress * (end_value - start_value)
-
-
-def clamp(value, minimum, maximum):
-    return max(minimum, min(maximum, value))

@@ -1,5 +1,7 @@
-"""Show the RPM bar without SimHub. Run on the Raspberry Pi; Ctrl+C stops it."""
+"""Demonstrate the LED dashboard without SimHub."""
+
 import time
+
 from boot_animation import boot
 from frames import apply_frame
 from indicators import PitLimiterState, render_dashboard_frame
@@ -8,25 +10,58 @@ from main import LED_POSITIONS
 from timing import wait_for_next_frame
 
 
-def main():
-    fps = 120
-    state = PitLimiterState()
-    with HD107SStrip(24, default_brightness=3, led_positions=LED_POSITIONS) as strip:
-        boot(strip, fps)
-        deadline = time.perf_counter() + 1 / fps
+FPS: int = 120
+MIN_RPM: int = 8500
+MAX_RPM: int = 9500
+RPM_STEP: int = 5
+
+
+def main() -> None:
+    frame_period = 1.0 / FPS
+    pit_state = PitLimiterState()
+
+    # Increase RPM, hold for one second, then decrease.
+    acceleration = list(range(MIN_RPM, MAX_RPM, RPM_STEP))
+    hold = [MAX_RPM] * FPS
+    deceleration = list(reversed(acceleration))
+
+    rpm_cycle = acceleration + hold + deceleration
+
+    with HD107SStrip(
+        led_count=24,
+        default_brightness=3,
+        led_positions=LED_POSITIONS,
+    ) as strip:
+
+        boot(strip, FPS)
+
+        deadline = time.perf_counter() + frame_period
+
         while True:
-            for rpm in list(range(7000, 9500, 15)) + [9500] * fps + list(range(9500, 6999, -15)):
+            for rpm in rpm_cycle:
                 frame = render_dashboard_frame(
-                    strip, rpm=rpm, rpm_reference=9500, tc_active=1, abs_active=1,
-                    green_flag=False, yellow_flag=True, blue_flag=False, white_flag=False,
-                    speed=0, pit_limiter=False, pit_limit_speed=80, pit_state=state,
+                    strip,
+                    rpm=rpm,
+                    rpm_reference=MAX_RPM,
+                    tc_active=True,
+                    abs_active=True,
+                    green_flag=False,
+                    yellow_flag=True,
+                    blue_flag=False,
+                    white_flag=False,
+                    speed=0,
+                    pit_limiter=False,
+                    pit_limit_speed=80,
+                    pit_state=pit_state,
                 )
+
                 apply_frame(strip, frame)
-                deadline = wait_for_next_frame(deadline, 1 / fps)
+
+                deadline = wait_for_next_frame(deadline, frame_period)
 
 
 if __name__ == "__main__":
     try:
         main()
     except KeyboardInterrupt:
-        pass
+        print("Exiting demo...")

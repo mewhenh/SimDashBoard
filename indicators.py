@@ -1,5 +1,6 @@
 """Convert telemetry into LED patterns. These functions do not send SPI data."""
 from __future__ import annotations
+from collections.abc import Iterable
 
 from typing import TYPE_CHECKING
 
@@ -9,112 +10,98 @@ if TYPE_CHECKING:
 from frames import Colour, Frame, OFF, LayeredFrame
 from animation_math import clamp
 
-# RPM Bar colours
-RPM_BAR_FIRST_COLOUR: Colour = (0, 255, 0)
-RPM_BAR_SECOND_COLOUR: Colour = (255, 0, 0)
-RPM_BAR_THIRD_COLOUR: Colour = (0, 0, 255)
+# RPM Bar
+RPM_LOW_COLOUR: Colour = (0, 255, 0)
+RPM_MID_COLOUR: Colour = (255, 0, 0)
+RPM_HIGH_COLOUR: Colour = (0, 0, 255)
+RPM_SHIFT_COLOUR: Colour = (0, 0, 255)
 
-# Secondary LED colours
-TC_COLOUR = (0, 220, 255)
-ABS_COLOUR = (255, 0, 200)
+# Secondary LED
+TC_COLOUR: Colour = (0, 220, 255)
+ABS_COLOUR: Colour = (255, 0, 200)
 
 # Flags
-GREEN_FLAG_COLOUR = (0, 255, 80)
-YELLOW_FLAG_COLOUR = (255, 220, 0)
-BLUE_FLAG_COLOUR = (0, 100, 255)
-WHITE_FLAG_COLOUR = (255, 255, 255)
+GREEN_FLAG_COLOUR: Colour = (0, 255, 80)
+YELLOW_FLAG_COLOUR: Colour = (255, 220, 0)
+BLUE_FLAG_COLOUR: Colour = (0, 100, 255)
+WHITE_FLAG_COLOUR: Colour = (255, 255, 255)
 
-# System / telemetry states
-NO_DATA_COLOUR = (255, 140, 0)
-NO_SERIAL_COLOUR = (255, 0, 100)
+# Connection status
+NO_DATA_COLOUR: Colour = (255, 140, 0)
+NO_SERIAL_COLOUR: Colour = (255, 0, 100)
+
+# RPM range of the RPM bar used
+RPM_START_RATIO: float = 0.90
+RPM_SHIFT_RATIO: float = 0.99
+
+# Priorities
+RPM_PRIORITY: int = 0
+PIT_LIMITER_PRIORITY: int = 5
+ASSIST_PRIORITY: int = 10
+FLAG_PRIORITY: int = 100
+
+def _bar_leds_center(strip: HD107SStrip) -> range:
+    """Return the indices of the central LED bar."""
+
+    outer_leds = max(0, strip.secondary_leds)
+    return range(outer_leds, strip.led_count - outer_leds)
+
+def _bar_colours(led_count: int) -> list[Colour]:
+    """Divide the bar into three approximately equal colour segments."""
+
+    outer_length = round(led_count / 3)
+    middle_length = led_count - 2 * outer_length
+
+    return (
+        [RPM_LOW_COLOUR] * outer_length
+        + [RPM_MID_COLOUR] * middle_length
+        + [RPM_HIGH_COLOUR] * outer_length
+    )
 
 def draw_rpm_bar(
     frame: LayeredFrame,
-    rpm: int,
+    rpm: float,
     rpm_reference: float,
     brightness: int,
-    priority: int = 0,
-):
-    "Draw the RPM bar."
-    strip = frame.strip
-    if rpm_reference == -1:
+    priority: int,
+) -> None:
+    """Display engine RPM relative to the selected shift reference."""
+
+    if rpm_reference <= 0:
         return
 
-    secondary_leds = max(0, strip.secondary_leds)
-    start_led = secondary_leds
-    end_led = strip.led_count - secondary_leds
-    bar_led_count = max(0, end_led - start_led)
+    bar = _bar_leds_center(frame.strip)
+    rpm_ratio = rpm / rpm_reference
 
-    if bar_led_count <= 0:
+    if rpm_ratio < RPM_START_RATIO:
+        frame.set_range(bar, OFF, 0, priority)
         return
 
-    rpm_percent = 0.0 if rpm_reference <= 0 else rpm / rpm_reference
-    rpm_percent = clamp(rpm_percent, 0.0, 1.0)
-
-    # RPM bar is active from 90% to 99%.
-    start_percent = 0.90
-    limiter_percent = 0.99
-
-    def clear_bar():
-        for led in range(start_led, end_led):
-            frame.set_led(led, OFF, 0, priority)
-
-    # Below the activation point, keep the bar off.
-    if rpm_percent < start_percent:
-        clear_bar()
+    if rpm_ratio >= RPM_SHIFT_RATIO:
+        frame.set_range(bar, RPM_SHIFT_COLOUR, brightness, priority)
         return
 
-    # At 99% of the selected RPM reference, the whole bar becomes blue
-    if rpm_percent >= limiter_percent:
-        for led in range(start_led, end_led):
-            frame.set_led(led, RPM_BAR_THIRD_COLOUR, brightness, priority)
-        return
-
-    # Remap 90%-99% RPM to 0-100% of the usable LED bar.
-    bar_percent = (
-        (rpm_percent - start_percent)
-        / (limiter_percent - start_percent)
+    # Map the active RPM range to the length of the LED bar.
+    progress = (
+        (rpm_ratio - RPM_START_RATIO)
+        / (RPM_SHIFT_RATIO - RPM_START_RATIO)
     )
-    active_leds = round(clamp(bar_percent, 0.0, 1.0) * bar_led_count)
 
-    """
-    Split the bar into 3 segments (green red blue)
-    If 1 Led remains, it goes in second segment
-    If 2 Leds remain, they go in first and third segments
-    """
-    base_len, remainder = divmod(bar_led_count, 3)
+    active_leds = round(progress * len(bar))
+    colours = _bar_colours(len(bar))
 
-    first_len = base_len + (1 if remainder == 2 else 0)
-    second_len = base_len + (1 if remainder == 1 else 0)
-
-    first_end = first_len
-    second_end = first_end + second_len
-
-    for relative_i in range(bar_led_count):
-        led = start_led + relative_i
-
-        if relative_i >= active_leds:
-            colour = OFF
-            level = 0
-        elif relative_i < first_end:
-            colour = RPM_BAR_FIRST_COLOUR
-            level = brightness
-        elif relative_i < second_end:
-            colour = RPM_BAR_SECOND_COLOUR
-            level = brightness
+    for position, led in enumerate(bar):
+        if position < active_leds:
+            frame.set_led(led, colours[position], brightness, priority)
         else:
-            colour = RPM_BAR_THIRD_COLOUR
-            level = brightness
-
-        frame.set_led(led, colour, level, priority)
+            frame.set_led(led, OFF, 0, priority)
 
 
 class PitLimiterState:
-    """History owned by one LED controller, not shared between runs."""
+    """Remember the speed at which the pit limiter was activated"""
 
-    def __init__(self):
-        self.was_on = False
-        self.activation_speed = None
+    def __init__(self) -> None:
+        self.activation_speed: float | None = None
 
 
 def draw_pit_limiter_bar(
@@ -123,178 +110,107 @@ def draw_pit_limiter_bar(
     pit_limiter: bool,
     pit_limit_speed: float,
     brightness: int,
-    priority: int = 5,
+    priority: int,
     *,
     state: PitLimiterState,
-):
-    """
-    Draw the pit limiter bar.
-
-    - Pit limiter off: leave the bar untouched.
-    - Pit limiter on, speed <= pit_limit_speed + 1 (compliant): fixed
-      symmetric pattern, measured outward from the centre of the bar
-      (distance 0 = the two centre LEDs): on at distance 0, off at
-      distances 1-2, on at distances 3-4, off beyond that.
-    - Pit limiter on, speed > pit_limit_speed + 1 (over limit): fill
-      outward from the centre, using the RPM bar's left-to-right colors.
-      The full-bar reference speed is the speed when the limiter was
-      switched on, if that speed was above the limit.
-    """
-    strip = frame.strip
-
-    if pit_limiter and not state.was_on:
-        state.activation_speed = speed
-    elif not pit_limiter:
-        state.activation_speed = None
-
-    state.was_on = pit_limiter
-
-    activation_speed = state.activation_speed
+) -> None:
+    """Show a fixed pattern near the pit limit or a centre-out bar above it."""
 
     if not pit_limiter:
+        state.activation_speed = None
         return
 
-    secondary_leds = max(0, strip.secondary_leds)
-    start_led = secondary_leds
-    end_led = strip.led_count - secondary_leds
-    bar_led_count = max(0, end_led - start_led)
+    if state.activation_speed is None:
+        state.activation_speed = speed
 
-    if bar_led_count <= 0:
+    bar = _bar_leds_center(frame.strip)
+    half_length = len(bar) // 2
+
+    # Clear the underlying RPM bar.
+    frame.set_range(bar, OFF, 0, priority)
+
+    if half_length == 0:
         return
 
-    # The bar is assumed to have an even LED count.
-    half_len = bar_led_count // 2
+    colours = _bar_colours(len(bar))
+    excess_speed = speed - pit_limit_speed
 
-    def clear_bar():
-        for led in range(start_led, end_led):
-            frame.set_led(led, OFF, 0, priority)
+    lit_distances: Iterable[int]
 
-    if half_len <= 0:
-        clear_bar()
-        return
+    if pit_limit_speed <= 0 or excess_speed <= 1:
+        # Fixed pattern when within tolerance or the limit is unknown.
+        lit_distances = (0, 3, 4)
 
-    clear_bar()
-    base_len, remainder = divmod(bar_led_count, 3)
-
-    first_len = base_len + (1 if remainder == 2 else 0)
-    second_len = base_len + (1 if remainder >= 1 else 0)
-
-    first_end = first_len
-    second_end = first_end + second_len
-
-    def colour_at(position):
-        if position < first_end:
-            return RPM_BAR_FIRST_COLOUR
-        if position < second_end:
-            return RPM_BAR_SECOND_COLOUR
-        return RPM_BAR_THIRD_COLOUR
-
-    over_speed = speed - pit_limit_speed
-
-    if over_speed <= 1 or pit_limit_speed <= 0:
-        # Within tolerance, or limit unavailable: show the fixed centre pattern.
-        # d = distance from the centre (0 = innermost/centre LEDs).
-        compliant_on_distances = (0, 3, 4)
-
-        for d in compliant_on_distances:
-            if d >= half_len:
-                break
-
-            i = half_len - 1 - d
-            left_led = start_led + i
-            right_led = end_led - 1 - i
-
-            frame.set_led(
-                left_led, colour_at(i), brightness, priority
-            )
-            frame.set_led(
-                right_led,
-                colour_at(bar_led_count - 1 - i),
-                brightness,
-                priority,
-            )
-        return
-
-    # Over the limit beyond tolerance: fill outward from the centre.
-    if activation_speed is not None and activation_speed > pit_limit_speed:
-        reference_max_speed = activation_speed
     else:
-        reference_max_speed = pit_limit_speed + 100
+        # Use the excess speed at activation as the full-bar reference.
+        full_bar_excess = state.activation_speed - pit_limit_speed
 
-    transition_range = max(
-        reference_max_speed - pit_limit_speed - 2,
-        1.0,
-    )
-    percent = clamp((over_speed - 2) / transition_range, 0.0, 1.0)
+        if full_bar_excess <= 0:
+            full_bar_excess = 100.0
 
-    active_per_half = round(1 + percent * (half_len - 1))
-    active_per_half = max(1, min(half_len, active_per_half))
+        fill_start = 2.0
+        fill_range = max(full_bar_excess - fill_start, 1.0)
 
-    for d in range(half_len):
-        i = half_len - 1 - d
-        left_led = start_led + i
-        right_led = end_led - 1 - i
+        progress = clamp(
+            (excess_speed - fill_start) / fill_range,
+            0.0,
+            1.0,
+        )
 
-        if d >= active_per_half:
-            left_colour = right_colour = OFF
-            level = 0
-        else:
-            left_colour = colour_at(i)
-            right_colour = colour_at(bar_led_count - 1 - i)
-            level = brightness
+        lit_pairs = round(1 + progress * (half_length - 1))
+        lit_distances = range(lit_pairs)
 
-        frame.set_led(left_led, left_colour, level, priority)
-        frame.set_led(right_led, right_colour, level, priority)
+    # Draw symmetrical LED pairs from the centre outwards.
+    for distance in lit_distances:
+        if distance >= half_length:
+            continue
+
+        left = half_length - 1 - distance
+        right = len(bar) - 1 - left
+
+        frame.set_led(bar[left], colours[left], brightness, priority)
+        frame.set_led(bar[right], colours[right], brightness, priority)
 
 
 def draw_tc_abs(
     frame: LayeredFrame,
-    tc_active: int,
-    abs_active: int,
+    tc_active: bool,
+    abs_active: bool,
     brightness: int,
-    priority: int = 10,
-):
-    """Draw TC and ABS intervention indicators."""
+    priority: int,
+) -> None:
+    """Display ABS on the left and traction control on the right."""
 
     strip = frame.strip
+    count = max(0, strip.secondary_leds)
 
-    secondary_leds = max(0, strip.secondary_leds)
+    left_leds = range(count)
+    right_leds = range(strip.led_count - count, strip.led_count)
 
-    if secondary_leds <= 0:
-        return
+    frame.set_range(
+        left_leds,
+        ABS_COLOUR if abs_active else OFF,
+        brightness if abs_active else 0,
+        priority,
+    )
 
-    # TC uses the last outer LED group.
-    for led in range(strip.led_count - secondary_leds, strip.led_count):
-        active = tc_active == 1
-        frame.set_led(
-            led,
-            TC_COLOUR if active else OFF,
-            brightness if active else 0,
-            priority,
-        )
-
-    # ABS uses the first outer LED group.
-    for led in range(secondary_leds):
-        active = abs_active == 1
-        frame.set_led(
-            led,
-            ABS_COLOUR if active else OFF,
-            brightness if active else 0,
-            priority,
-        )
+    frame.set_range(
+        right_leds,
+        TC_COLOUR if tc_active else OFF,
+        brightness if tc_active else 0,
+        priority,
+    )
 
 
 def draw_flag_overlay(
     frame: LayeredFrame,
     brightness: int,
-
+    priority: int,
+    
     green_flag: bool = False,
     yellow_flag: bool = False,
     blue_flag: bool = False,
     white_flag: bool = False,
-
-
-    priority: int = 100,
 ) -> None:
     """
     Apply a high-priority flag overlay to the TC/ABS zones.
@@ -312,36 +228,22 @@ def draw_flag_overlay(
     else:
         return
 
-    third_leds = max(0, frame.strip.third_leds)
+    count = max(0, frame.strip.third_leds)
+    led_count = frame.strip.led_count
 
-    if third_leds <= 0:
-        return
+    left_leds = range(count)
+    right_leds = range(led_count - count, led_count)
 
-    frame.set_range(
-        range(third_leds),
-        colour,
-        brightness,
-        priority,
-    )
-
-    frame.set_range(
-        range(
-            frame.strip.led_count - third_leds,
-            frame.strip.led_count,
-        ),
-        colour,
-        brightness,
-        priority,
-    )
+    frame.set_range(left_leds, colour, brightness, priority)
+    frame.set_range(right_leds, colour, brightness, priority)
 
 
 def render_dashboard_frame(
     strip: HD107SStrip,
-    rpm: int,
+    rpm: float,
     rpm_reference: float,
-    tc_active: int,
-    abs_active: int,
-
+    tc_active: bool,
+    abs_active: bool,
 
     green_flag: bool,
     yellow_flag: bool,
@@ -356,38 +258,42 @@ def render_dashboard_frame(
 ) -> Frame:
 
     frame = LayeredFrame(strip)
+    brightness = strip.default_brightness
 
-    draw_rpm_bar(frame,
-                 rpm,
-                 rpm_reference,
-                 strip.default_brightness,
-                 priority=0)
+    draw_rpm_bar(
+        frame,
+        rpm,
+        rpm_reference,
+        brightness,
+        priority=RPM_PRIORITY,
+    )
 
     draw_pit_limiter_bar(
         frame,
         speed,
         pit_limiter,
         pit_limit_speed,
-        strip.default_brightness,
-        priority=5,
-        state=pit_state)
+        brightness,
+        priority=PIT_LIMITER_PRIORITY,
+        state=pit_state,
+    )
 
     draw_tc_abs(
         frame,
         tc_active,
         abs_active,
-        priority=10,
-        brightness=strip.default_brightness
+        brightness,
+        priority=ASSIST_PRIORITY,
     )
 
     draw_flag_overlay(
         frame,
+        brightness,
         green_flag=green_flag,
         yellow_flag=yellow_flag,
         blue_flag=blue_flag,
         white_flag=white_flag,
-        brightness=strip.default_brightness,
-        priority=100,
+        priority=FLAG_PRIORITY,
     )
 
     return frame.to_frame()
@@ -395,7 +301,7 @@ def render_dashboard_frame(
 
 def _render_status_frame(
     strip: HD107SStrip,
-    colour: tuple[int, int, int],
+    colour: Colour,
 ) -> Frame:
     """Build a status frame using only the outer LED groups."""
     frame: Frame = [(OFF, 0)] * strip.led_count

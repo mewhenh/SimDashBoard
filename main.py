@@ -8,16 +8,16 @@ from led_strip import HD107SStrip
 from telemetry import TelemetryStore, start_serial_reader
 
 
-# LED order follows the physical layout: 4 LEDs, a gap, 16 LEDs, a gap, 4 LEDs.
-# Positions 4-5 and 22-23 represent the physical gaps.
-LED_POSITIONS = (
+# Generate list of LED positions
+# Index is the LED number, value is the position in the strip
+LED_POSITIONS: list[int] = (
     list(range(4))
     + list(range(6, 22))
     + list(range(24, 28))
 )
 
 
-def main():
+def main() -> None:
     telemetry = TelemetryStore()
     stop_event = threading.Event()
     reader = start_serial_reader(telemetry, stop_event=stop_event)
@@ -35,7 +35,6 @@ def main():
     finally:
         stop_event.set()
         reader.join()
-        telemetry.close()
 
 
 if __name__ == "__main__":
