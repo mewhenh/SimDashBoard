@@ -23,25 +23,46 @@ Install the dependencies:
 pip install -r requirements.txt
 ```
 
-### SimHub message
+### SimHub
 
-SimHub has to send one line per update, ending with a newline. The fields are written as `name=value` and separated by semicolons:
+You need [TeamLINQ](https://store.lsr.gg/pages/lovely-plugin) by Lovely Sim Racing, most of the values come from it.
 
-```text
-rpmLINQ=8500;rpmLegacy=8500;speed=120;...
+1. Enable "Custom serial devices" under "Add/remove features".
+2. Go to "Custom serial devices" and add a new serial device if you don't have one yet.
+3. Leave everything as is, except for:
+   - turn on automatic reconnect
+   - select the correct serial port
+   - turn on update messages and set them to 60 Hz
+4. Click the edit button, turn on JS and paste this code:
+
+```js
+return [
+  'speed=' + $prop('LovelyPlugin.TeamLINQ.Info.Speed'),
+
+  'rpmLINQ=' + $prop('LovelyPlugin.TeamLINQ.Info.Rpms'),
+  'rpmLegacy=' + $prop('Rpms'),
+  
+  'tcLINQ=' + $prop('LovelyPlugin.TeamLINQ.Vehicle.TCActive'),
+  
+  'absLINQ=' + $prop('LovelyPlugin.TeamLINQ.Vehicle.ABSActive'),
+  
+  'optimalRpmLINQ=' + $prop('LovelyPlugin.TeamLINQ.Info.RpmsRedLine'),
+  'optimalRpmLegacy=' + $prop('CarSettings_RedLineRPM'),
+  'maxRpmLINQ=' + $prop('LovelyPlugin.TeamLINQ.Info.RpmsMax'),
+  'maxRpmLegacy=' + $prop('CarSettings_MaxRPM'),
+  
+  'greenFlag=' + $prop('LovelyPlugin.TeamLINQ.Flag.Green'),
+  'yellowFlag=' + $prop('LovelyPlugin.TeamLINQ.Flag.Yellow'),
+  'blueFlag=' + $prop('LovelyPlugin.TeamLINQ.Flag.Blue'),
+  'whiteFlag=' + $prop('LovelyPlugin.TeamLINQ.Flag.White'),
+  
+  'pitLimiter=' + $prop('LovelyPlugin.TeamLINQ.Info.PitLimiterOn'),
+  'pitLimitSpeed=' + $prop('LovelyPlugin.TeamLINQ.Info.PitLimiterSpeed'),
+  
+].join(';') + '\n';
 ```
 
-All of these fields are required, the order does not matter:
-
-| Field | Value |
-| --- | --- |
-| `rpmLINQ`, `rpmLegacy` | Engine RPM |
-| `optimalRpmLINQ`, `optimalRpmLegacy` | Optimal shift RPM, 0 if unknown |
-| `maxRpmLINQ`, `maxRpmLegacy` | Maximum RPM, 0 if unknown |
-| `speed`, `pitLimitSpeed` | Current speed and pit speed limit, in the same unit |
-| `pitLimiter` | 1 when the pit limiter is on |
-| `tcLINQ`, `absLINQ` | 1 when TC or ABS is active |
-| `greenFlag`, `yellowFlag`, `blueFlag`, `whiteFlag` | 1 when the flag is shown |
+Don't remove any of the lines, the Pi needs all of them.
 
 ## Running
 
