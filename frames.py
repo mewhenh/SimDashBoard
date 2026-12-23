@@ -1,16 +1,9 @@
 """Build LED frames from layers and interpolate mode transitions."""
-#postpone type annotation evaluation
-from __future__ import annotations
-
 import time
-from typing import TYPE_CHECKING
-
-# type checker can see the class, without importing it
-if TYPE_CHECKING:
-    from led_strip import HD107SStrip
+from collections.abc import Iterable
 
 from animation_math import clamp, ease_in_out, lerp
-from collections.abc import Iterable
+from led_strip import HD107SStrip
 
 Colour = tuple[int, int, int]
 Frame = list[tuple[Colour, int]]
@@ -25,8 +18,7 @@ class LayeredFrame:
 
     def __init__(self, strip: HD107SStrip) -> None:
         self.strip = strip
-        self._colours = [OFF] * strip.led_count
-        self._brightness = [0] * strip.led_count
+        self.leds: Frame = [(OFF, 0)] * strip.led_count
 
     def set_led(self,
         index: int,
@@ -34,11 +26,7 @@ class LayeredFrame:
         brightness: int,
     ) -> None:
         """Set a single LED to the given colour and brightness."""
-        if not 0 <= index < self.strip.led_count:
-            raise IndexError(f"Invalid LED index: {index}")
-
-        self._colours[index] = colour
-        self._brightness[index] = brightness
+        self.leds[index] = (colour, brightness)
 
     def set_range(
         self,
@@ -49,11 +37,6 @@ class LayeredFrame:
         """Set a range of LEDs to the same colour and brightness."""
         for led in leds:
             self.set_led(led, colour, brightness)
-
-    def to_frame(self) -> Frame:
-        """Return this rendered frame without sending it to the strip."""
-        # zip all the colours and brightness together into a list of tuples
-        return list(zip(self._colours, self._brightness))
 
 
 def capture_frame(strip: HD107SStrip) -> Frame:
@@ -78,19 +61,10 @@ class FrameTransition:
         self.started_at = started_at
         self.duration = duration
 
-    def render(
-        self,
-        destination: Frame,
-        now: float | None = None
-    ) -> tuple[Frame, bool]:
+    def render(self, destination: Frame) -> tuple[Frame, bool]:
         """interpolate between the source and destination frames, returning a new frame and whether the transition is finished."""
-        if now is None:
-            now = time.perf_counter()
-
-        if self.duration <= 0:
-            return destination, True
-
-        progress = clamp((now - self.started_at) / self.duration, 0.0, 1.0)
+        elapsed = time.perf_counter() - self.started_at
+        progress = clamp(elapsed / self.duration, 0.0, 1.0)
 
         frame = _interpolate_frame(self.source, destination, progress)
         return frame, progress >= 1.0
@@ -99,11 +73,8 @@ class FrameTransition:
 def begin_frame_transition(
     strip: HD107SStrip,
     duration: float,
-) -> FrameTransition | None:
+) -> FrameTransition:
     """Capture the currently buffered frame without blocking the update loop."""
-    if duration <= 0:
-        return None
-
     return FrameTransition(
         source=capture_frame(strip),
         started_at=time.perf_counter(),

@@ -58,6 +58,8 @@ class RPMSelector:
             if rpm < 0:
                 continue
 
+            # Compare with the latest change instead of the current time,
+            # so pausing the game does not switch to another RPM source.
             age = self.latest_change - self.rpm_changed[key]
 
             if age < VAR_TIMEOUT:

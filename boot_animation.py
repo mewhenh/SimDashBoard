@@ -1,16 +1,11 @@
 """Startup animation for the LED strip."""
 
-from __future__ import annotations
-
 import time
-from typing import TYPE_CHECKING
 
 from animation_math import clamp, ease_in_out, ease_in_bounce, lerp
 from frames import Colour, OFF, apply_frame
+from led_strip import HD107SStrip
 from timing import wait_for_next_frame
-
-if TYPE_CHECKING:
-    from led_strip import HD107SStrip
 
 
 # Animation appearance

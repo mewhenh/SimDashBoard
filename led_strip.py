@@ -1,8 +1,5 @@
 """HD107S buffer and SPI packet output. Requires spidev only on real hardware."""
 
-# imported for type checking only
-from types import TracebackType
-
 import spidev # pyright: ignore[reportMissingImports]
 
 class HD107SStrip:
@@ -145,12 +142,7 @@ class HD107SStrip:
         """return the strip object"""
         return self
 
-    def __exit__(
-        self,
-        exc_type: type[BaseException] | None,
-        exc_value: BaseException | None,
-        traceback: TracebackType | None,
-    ) -> None:
+    def __exit__(self, *args) -> None:
         """Close the SPI connection and clear the strip on exit"""
         try:
             self.clear()

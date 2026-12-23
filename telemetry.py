@@ -38,6 +38,7 @@ class TelemetryStore:
     def __init__(self) -> None:
         self._data: dict[str, str] = {}
         self._last_update: float | None = None
+        self._last_wrong_data: float | None = None
         self._serial_connected: bool = False
         self._lock = threading.Lock()
 
@@ -46,7 +47,9 @@ class TelemetryStore:
         """Parse a telemetry line and update the store."""
         parsed = parse_telemetry_line(line)
         if not REQUIRED_FIELDS.issubset(parsed):
+            self.report_wrong_data()
             return
+
         # seconds since the pc started, monotonic clock
         now = time.monotonic()
 
@@ -54,6 +57,11 @@ class TelemetryStore:
         with self._lock:
             self._data = parsed
             self._last_update = now
+
+    def report_wrong_data(self) -> None:
+        """Remember when a message arrived that could not be used."""
+        with self._lock:
+            self._last_wrong_data = time.monotonic()
 
     def set_serial_connected(self, connected: bool) -> None:
         """Set the serial connection status."""
@@ -63,6 +71,7 @@ class TelemetryStore:
             if not connected:
                 self._data.clear()
                 self._last_update = None
+                self._last_wrong_data = None
 
     def snapshot(self) -> dict[str, str]:
         """Return a copy of the current telemetry data."""
@@ -70,25 +79,28 @@ class TelemetryStore:
         with self._lock:
             return self._data.copy()
 
-    def age(self) -> float | None:
-        """Return the time since the last telemetry update in seconds."""
-
+    def is_data_arriving(self) -> bool:
+        """Check whether usable telemetry arrived recently."""
         with self._lock:
-            if self._last_update is None:
-                return None
+            return is_recent(self._last_update)
 
-            return time.monotonic() - self._last_update
-
-    def is_data_arriving(self, max_age: float = DATA_TIMEOUT) -> bool:
-        """Check whether the latest telemetry is sufficiently recent."""
-
-        age = self.age()
-        return age is not None and age <= max_age
+    def is_wrong_data_arriving(self) -> bool:
+        """Check whether unusable data arrived recently."""
+        with self._lock:
+            return is_recent(self._last_wrong_data)
 
     def is_serial_connected(self) -> bool:
         """Returns True if the serial port is currently connected."""
         with self._lock:
             return self._serial_connected
+
+
+def is_recent(timestamp: float | None) -> bool:
+    """Check whether a timestamp is within the data timeout."""
+    if timestamp is None:
+        return False
+
+    return time.monotonic() - timestamp <= DATA_TIMEOUT
 
 
 def parse_telemetry_line(line: str) -> dict[str, str]:
@@ -172,6 +184,7 @@ def _read_telemetry(
 
         # Ignore the remainder of an oversized message
         if discarding_line or len(receive_buffer) + len(chunk) > MAX_BUFFER_SIZE:
+            telemetry.report_wrong_data()
             receive_buffer = b""
             discarding_line = not line_complete
             continue

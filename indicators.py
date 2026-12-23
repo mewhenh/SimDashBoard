@@ -1,14 +1,9 @@
 """Convert telemetry into LED patterns. These functions do not send SPI data."""
-from __future__ import annotations
 from collections.abc import Iterable
 
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:
-    from led_strip import HD107SStrip
-
+from animation_math import clamp, ease_in_out
 from frames import Colour, Frame, OFF, LayeredFrame
-from animation_math import clamp
+from led_strip import HD107SStrip
 
 # RPM Bar
 RPM_LOW_COLOUR: Colour = (0, 255, 0)
@@ -27,6 +22,7 @@ BLUE_FLAG_COLOUR: Colour = (0, 100, 255)
 WHITE_FLAG_COLOUR: Colour = (255, 255, 255)
 
 # Connection status
+WRONG_DATA_COLOUR: Colour = (130, 0, 255)
 NO_DATA_COLOUR: Colour = (255, 140, 0)
 NO_SERIAL_COLOUR: Colour = (255, 0, 100)
 
@@ -34,10 +30,18 @@ NO_SERIAL_COLOUR: Colour = (255, 0, 100)
 RPM_START_RATIO: float = 0.90
 RPM_SHIFT_RATIO: float = 0.99
 
+# Pit limiter bar, speeds are measured above the pit limit
+PIT_TOLERANCE: float = 1.0
+PIT_FILL_START: float = 2.0
+# Full bar when the limiter was turned on below the pit limit
+PIT_DEFAULT_FULL_BAR: float = 100.0
+# LEDs lit within the tolerance, counted from the centre
+PIT_FIXED_PATTERN: tuple[int, ...] = (0, 3, 4)
+
 def _bar_leds_center(strip: HD107SStrip) -> range:
     """Return the indices of the central LED bar."""
 
-    outer_leds = max(0, strip.secondary_leds)
+    outer_leds = strip.secondary_leds
     return range(outer_leds, strip.led_count - outer_leds)
 
 def _bar_colours(led_count: int) -> list[Colour]:
@@ -125,22 +129,21 @@ def draw_pit_limiter_bar(
 
     lit_distances: Iterable[int]
 
-    if pit_limit_speed <= 0 or excess_speed <= 1:
+    if pit_limit_speed <= 0 or excess_speed <= PIT_TOLERANCE:
         # Fixed pattern when within tolerance or the limit is unknown.
-        lit_distances = (0, 3, 4)
+        lit_distances = PIT_FIXED_PATTERN
 
     else:
         # Use the excess speed at activation as the full-bar reference.
         full_bar_excess = state.activation_speed - pit_limit_speed
 
         if full_bar_excess <= 0:
-            full_bar_excess = 100.0
+            full_bar_excess = PIT_DEFAULT_FULL_BAR
 
-        fill_start = 2.0
-        fill_range = max(full_bar_excess - fill_start, 1.0)
+        fill_range = max(full_bar_excess - PIT_FILL_START, 1.0)
 
         progress = clamp(
-            (excess_speed - fill_start) / fill_range,
+            (excess_speed - PIT_FILL_START) / fill_range,
             0.0,
             1.0,
         )
@@ -169,7 +172,7 @@ def draw_tc_abs(
     """Display ABS on the left and traction control on the right."""
 
     strip = frame.strip
-    count = max(0, strip.secondary_leds)
+    count = strip.secondary_leds
 
     left_leds = range(count)
     right_leds = range(strip.led_count - count, strip.led_count)
@@ -206,7 +209,7 @@ def draw_flag_overlay(
     else:
         return
 
-    count = max(0, frame.strip.third_leds)
+    count = frame.strip.third_leds
     led_count = frame.strip.led_count
 
     left_leds = range(count)
@@ -271,33 +274,31 @@ def render_dashboard_frame(
         white_flag=white_flag,
     )
 
-    return frame.to_frame()
+    return frame.leds
 
 
-def _render_status_frame(
+def render_status_frame(
     strip: HD107SStrip,
     colour: Colour,
+    progress: float,
 ) -> Frame:
-    """Build a status frame using only the outer LED groups."""
+    """Slide a colour from outside the strip onto the outer LED groups."""
     frame: Frame = [(OFF, 0)] * strip.led_count
-    secondary_leds = min(
-        max(0, int(strip.secondary_leds)),
-        strip.led_count // 2,
-    )
-    brightness = strip.default_brightness
 
-    for led in range(secondary_leds):
-        frame[led] = (colour, brightness)
-        frame[strip.led_count - 1 - led] = (colour, brightness)
+    # How many LEDs the colour has covered so far, for example 2.5
+    covered = ease_in_out(progress) * strip.secondary_leds
+
+    for led in range(strip.secondary_leds):
+        # 0 is off, 1 is fully lit, the LED at the edge is in between.
+        intensity = clamp(covered - led, 0.0, 1.0)
+
+        faded: Colour = (
+            round(colour[0] * intensity),
+            round(colour[1] * intensity),
+            round(colour[2] * intensity),
+        )
+
+        frame[led] = (faded, strip.default_brightness)
+        frame[-1 - led] = (faded, strip.default_brightness)
 
     return frame
-
-
-def render_no_data_frame(strip: HD107SStrip) -> Frame:
-    """Build the frame shown when serial is connected but no data arrives."""
-    return _render_status_frame(strip, NO_DATA_COLOUR)
-
-
-def render_no_serial_frame(strip: HD107SStrip) -> Frame:
-    """Build the frame shown when no serial connection is available."""
-    return _render_status_frame(strip, NO_SERIAL_COLOUR)
