@@ -1,4 +1,4 @@
-"""Build LED frames, combine priorities, and interpolate mode transitions."""
+"""Build LED frames from layers and interpolate mode transitions."""
 #postpone type annotation evaluation
 from __future__ import annotations
 
@@ -17,44 +17,38 @@ Frame = list[tuple[Colour, int]]
 OFF: Colour = (0, 0, 0)
 
 class LayeredFrame:
-    """A per-LED frame where higher-priority layers win.
+    """A frame that layers draw onto in order, where the last one wins.
 
-    A layer can turn an LED off by using ``OFF`` and brightness ``0``
-    it lets a flag or warning suppress a lower-priority indicator.
+    LEDs that a layer does not set keep the colour of the layer before it.
+    A layer can turn an LED off by using ``OFF`` and brightness ``0``.
     """
 
     def __init__(self, strip: HD107SStrip) -> None:
         self.strip = strip
         self._colours = [OFF] * strip.led_count
         self._brightness = [0] * strip.led_count
-        self._priorities = [-1] * strip.led_count
 
     def set_led(self,
         index: int,
         colour: Colour,
         brightness: int,
-        priority: int,
     ) -> None:
-        """Set a single LED to the given colour, brightness, and priority."""
+        """Set a single LED to the given colour and brightness."""
         if not 0 <= index < self.strip.led_count:
             raise IndexError(f"Invalid LED index: {index}")
-        
-        # Equal priority: the later drawing operation wins.
-        if priority >= self._priorities[index]:
-            self._colours[index] = colour
-            self._brightness[index] = brightness
-            self._priorities[index] = priority
+
+        self._colours[index] = colour
+        self._brightness[index] = brightness
 
     def set_range(
         self,
         leds: Iterable[int],
         colour: tuple[int, int, int],
         brightness: int,
-        priority: int,
     ) -> None:
-        """Set a range of LEDs to the same colour, brightness, and priority."""
+        """Set a range of LEDs to the same colour and brightness."""
         for led in leds:
-            self.set_led(led, colour, brightness, priority)
+            self.set_led(led, colour, brightness)
 
     def to_frame(self) -> Frame:
         """Return this rendered frame without sending it to the strip."""

@@ -34,12 +34,6 @@ NO_SERIAL_COLOUR: Colour = (255, 0, 100)
 RPM_START_RATIO: float = 0.90
 RPM_SHIFT_RATIO: float = 0.99
 
-# Priorities
-RPM_PRIORITY: int = 0
-PIT_LIMITER_PRIORITY: int = 5
-ASSIST_PRIORITY: int = 10
-FLAG_PRIORITY: int = 100
-
 def _bar_leds_center(strip: HD107SStrip) -> range:
     """Return the indices of the central LED bar."""
 
@@ -63,7 +57,6 @@ def draw_rpm_bar(
     rpm: float,
     rpm_reference: float,
     brightness: int,
-    priority: int,
 ) -> None:
     """Display engine RPM relative to the selected shift reference."""
 
@@ -74,11 +67,10 @@ def draw_rpm_bar(
     rpm_ratio = rpm / rpm_reference
 
     if rpm_ratio < RPM_START_RATIO:
-        frame.set_range(bar, OFF, 0, priority)
         return
 
     if rpm_ratio >= RPM_SHIFT_RATIO:
-        frame.set_range(bar, RPM_SHIFT_COLOUR, brightness, priority)
+        frame.set_range(bar, RPM_SHIFT_COLOUR, brightness)
         return
 
     # Map the active RPM range to the length of the LED bar.
@@ -90,11 +82,8 @@ def draw_rpm_bar(
     active_leds = round(progress * len(bar))
     colours = _bar_colours(len(bar))
 
-    for position, led in enumerate(bar):
-        if position < active_leds:
-            frame.set_led(led, colours[position], brightness, priority)
-        else:
-            frame.set_led(led, OFF, 0, priority)
+    for position in range(active_leds):
+        frame.set_led(bar[position], colours[position], brightness)
 
 
 class PitLimiterState:
@@ -110,7 +99,6 @@ def draw_pit_limiter_bar(
     pit_limiter: bool,
     pit_limit_speed: float,
     brightness: int,
-    priority: int,
     *,
     state: PitLimiterState,
 ) -> None:
@@ -127,7 +115,7 @@ def draw_pit_limiter_bar(
     half_length = len(bar) // 2
 
     # Clear the underlying RPM bar.
-    frame.set_range(bar, OFF, 0, priority)
+    frame.set_range(bar, OFF, 0)
 
     if half_length == 0:
         return
@@ -168,8 +156,8 @@ def draw_pit_limiter_bar(
         left = half_length - 1 - distance
         right = len(bar) - 1 - left
 
-        frame.set_led(bar[left], colours[left], brightness, priority)
-        frame.set_led(bar[right], colours[right], brightness, priority)
+        frame.set_led(bar[left], colours[left], brightness)
+        frame.set_led(bar[right], colours[right], brightness)
 
 
 def draw_tc_abs(
@@ -177,7 +165,6 @@ def draw_tc_abs(
     tc_active: bool,
     abs_active: bool,
     brightness: int,
-    priority: int,
 ) -> None:
     """Display ABS on the left and traction control on the right."""
 
@@ -187,25 +174,16 @@ def draw_tc_abs(
     left_leds = range(count)
     right_leds = range(strip.led_count - count, strip.led_count)
 
-    frame.set_range(
-        left_leds,
-        ABS_COLOUR if abs_active else OFF,
-        brightness if abs_active else 0,
-        priority,
-    )
+    if abs_active:
+        frame.set_range(left_leds, ABS_COLOUR, brightness)
 
-    frame.set_range(
-        right_leds,
-        TC_COLOUR if tc_active else OFF,
-        brightness if tc_active else 0,
-        priority,
-    )
+    if tc_active:
+        frame.set_range(right_leds, TC_COLOUR, brightness)
 
 
 def draw_flag_overlay(
     frame: LayeredFrame,
     brightness: int,
-    priority: int,
     
     green_flag: bool = False,
     yellow_flag: bool = False,
@@ -213,7 +191,7 @@ def draw_flag_overlay(
     white_flag: bool = False,
 ) -> None:
     """
-    Apply a high-priority flag overlay to the TC/ABS zones.
+    Draw a flag over the outer part of the TC/ABS zones.
     """
 
 
@@ -234,8 +212,8 @@ def draw_flag_overlay(
     left_leds = range(count)
     right_leds = range(led_count - count, led_count)
 
-    frame.set_range(left_leds, colour, brightness, priority)
-    frame.set_range(right_leds, colour, brightness, priority)
+    frame.set_range(left_leds, colour, brightness)
+    frame.set_range(right_leds, colour, brightness)
 
 
 def render_dashboard_frame(
@@ -260,12 +238,12 @@ def render_dashboard_frame(
     frame = LayeredFrame(strip)
     brightness = strip.default_brightness
 
+    # Draw order matters: later layers overwrite earlier ones.
     draw_rpm_bar(
         frame,
         rpm,
         rpm_reference,
         brightness,
-        priority=RPM_PRIORITY,
     )
 
     draw_pit_limiter_bar(
@@ -274,7 +252,6 @@ def render_dashboard_frame(
         pit_limiter,
         pit_limit_speed,
         brightness,
-        priority=PIT_LIMITER_PRIORITY,
         state=pit_state,
     )
 
@@ -283,7 +260,6 @@ def render_dashboard_frame(
         tc_active,
         abs_active,
         brightness,
-        priority=ASSIST_PRIORITY,
     )
 
     draw_flag_overlay(
@@ -293,7 +269,6 @@ def render_dashboard_frame(
         yellow_flag=yellow_flag,
         blue_flag=blue_flag,
         white_flag=white_flag,
-        priority=FLAG_PRIORITY,
     )
 
     return frame.to_frame()
